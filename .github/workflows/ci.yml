@@ -1,0 +1,54 @@
+# Checks every pull request and every push to main. When main passes, the commit is pinned in
+# Etqan-agency/Etqan_portfolio, whose Deploy workflow then releases it to production.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Types and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # same as the production image
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npx next build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  pin:
+    name: Pin in deploy repo
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Etqan-agency/Etqan_portfolio
+          ssh-key: ${{ secrets.PORTFOLIO_DEPLOY_KEY }}
+          path: portfolio
+      - name: Pin this commit
+        env:
+          APP: dashboard
+          SHA: ${{ github.sha }}
+          APP_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: bash portfolio/deploy/ci/pin.sh
