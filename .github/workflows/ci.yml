@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1" # weekly, so new advisories in dependencies show up
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,7 +19,7 @@ permissions:
 
 jobs:
   build:
-    name: Types and build
+    name: Types, lint and build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -28,13 +30,30 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npx tsc --noEmit
+      - run: npx eslint .
       - run: npx next build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Full report
+        run: npm audit --omit=dev || true
+      # Blocks on critical advisories only. Known and accepted: postcss bundled inside Next 15
+      # (high), fixed only by Next 16 (see docs/security in the monorepo).
+      - name: Fail on critical advisories
+        run: npm audit --omit=dev --audit-level=critical
+
   pin:
     name: Pin in deploy repo
-    needs: build
+    needs: [build, audit]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
